@@ -31,22 +31,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$error) {
         $user = $stmt->fetch(PDO::FETCH_ASSOC);
 
         if ($user) {
-            // Generate 6-digit reset code
-            $code = str_pad(random_int(0, 999999), 6, '0', STR_PAD_LEFT);
-            $expiry = date('Y-m-d H:i:s', strtotime('+15 minutes'));
-            $stmt = $db->prepare("UPDATE users SET reset_code = ?, reset_code_expiry = ? WHERE id = ?");
-            $stmt->execute([$code, $expiry, $user['id']]);
-
-            // Send the code via email
-            $subject = "Reset your AngelWrites password";
-            $body = "Hello " . $user['first_name'] . ",\n\nYour password reset code is: $code\n\nThis code will expire in 15 minutes.\n\nIf you did not request this, please ignore this email.\n\n— AngelWrites Team";
-
-            // F105: the answer must not depend on whether the account exists (it used to say
-            // "a code has been sent" or "failed to send" only for real accounts).
-            // a new code starts a fresh count of wrong tries (reset_password.php)
-            try { $db->prepare("UPDATE users SET reset_attempts = 0 WHERE id = ?")->execute([$user['id']]); } catch (Throwable $e) { /* column added by member_profile.php */ }
-            // F105: the answer must not depend on whether the account exists
-            if (!sendEmail($email, $subject, $body, 'angelwrites@zohomail.com', 'AngelWrites')) error_log('forgot_password: reset code email failed for user ' . $user['id']);
+            // a hashed, expiring code with limited tries (includes/email_codes.php); old plain codes are cleared
+            require_once __DIR__ . '/includes/email_codes.php';
+            try { $db->prepare("UPDATE users SET reset_code = NULL, reset_code_expiry = NULL, reset_attempts = 0 WHERE id = ?")->execute([$user['id']]); } catch (Throwable $e) { /* older columns */ }
+            $aw_c = aw_code_send($db, (int)$user['id'], 'reset', $email, $user['first_name']);
+            if (!$aw_c['ok']) error_log('forgot_password: user ' . $user['id'] . ': ' . $aw_c['message']);
         }
         // F105: same message and same rate limit whether or not the account exists
         $message = 'If an account with that email exists, a reset code has been sent. Please check your inbox, and your Junk or Spam folder: our emails sometimes land there.';
@@ -89,7 +78,7 @@ $pageTitle = 'Forgot Password';
                 </form>
 
                 <div class="auth-footer">
-                    <p><strong>No access to your email?</strong> <a href="<?php echo SITE_URL; ?>/recover.php">Reset with your phone number and recovery question</a></p>
+                    <p><strong>No access to your email any more?</strong> <a href="<?php echo SITE_URL; ?>/recover.php">Ask the team to help you</a></p>
                     <p><a href="<?php echo SITE_URL; ?>/login.php">Back to Login</a></p>
                 </div>
             </div>

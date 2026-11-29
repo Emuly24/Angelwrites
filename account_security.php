@@ -1,5 +1,5 @@
 <?php
-// Account security: every member sets their recovery question (reset a password without email);
+// Account security: every member sets their recovery question (so the team can check it is them if they lose their email);
 // the team (admins, moderators, volunteers) also turns two-step sign-in on or off and gets recovery codes.
 require_once 'includes/config.php';
 require_once 'includes/db.php';
@@ -59,7 +59,7 @@ require_once 'includes/header.php';
 
     <div class="card" id="recovery" style="margin-bottom:20px;"><div class="card-body" style="padding:24px;">
         <h2 style="font-size:1.25rem;margin:0 0 6px;">Account recovery</h2>
-        <p style="color:var(--text-light);">If you lose access to your email, your phone number and the answer to this question let you reset your password on the <a href="<?php echo SITE_URL; ?>/recover.php">recovery page</a>.</p>
+        <p style="color:var(--text-light);">Passwords are only reset with a code sent to your email. If you ever lose access to your email, your phone number and the answer to this question let the team check it is really you and move your account to a new address (see the <a href="<?php echo SITE_URL; ?>/recover.php">help page</a>).</p>
         <p><strong><?php echo $my_rq !== '' && isset(AW_RECOVERY_QUESTIONS[$my_rq]) ? 'Your question: ' . htmlspecialchars(AW_RECOVERY_QUESTIONS[$my_rq]) : 'Not set yet.'; ?></strong></p>
         <form method="POST" autocomplete="off">
             <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars(generate_csrf_token()); ?>">

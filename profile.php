@@ -185,7 +185,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_profile'])) {
     }
 }
 
-// ===== CHANGE PASSWORD =====
+// ===== CHANGE PASSWORD: the current password, then the code we email (includes/email_codes.php) =====
+// The new password waits (hashed) in the session for 15 minutes until the code is entered.
+require_once __DIR__ . '/includes/email_codes.php';
+require_once __DIR__ . '/includes/csrf.php';
+$pw_pending = $_SESSION['aw_pw_change'] ?? null;
+if ($pw_pending && ((int)$pw_pending['uid'] !== (int)$user_id || time() - (int)$pw_pending['at'] > 900)) { unset($_SESSION['aw_pw_change']); $pw_pending = null; }
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['confirm_password_code']) || isset($_POST['cancel_password_change']) || isset($_POST['resend_password_code']))) {
+    if (!validate_csrf_token($_POST['csrf_token'] ?? '')) {
+        $error = 'This page expired. Please try again.';
+    } elseif (isset($_POST['cancel_password_change'])) {
+        unset($_SESSION['aw_pw_change']); $pw_pending = null; $success = 'Password change cancelled. Your password is unchanged.';
+    } elseif (!$pw_pending) {
+        $error = 'That took more than 15 minutes, so please start the password change again.';
+    } elseif (isset($_POST['resend_password_code'])) {
+        $r = aw_code_send($db, (int)$user_id, 'password', $user['email'], $user['first_name'] ?? '');
+        $r['ok'] ? $success = $r['message'] : $error = $r['message'];
+    } else {
+        $r = aw_code_check($db, (int)$user_id, 'password', (string)($_POST['password_code'] ?? ''));
+        if (!$r['ok']) { $error = $r['message']; }
+        else {
+            $db->prepare("UPDATE users SET password = ? WHERE id = ?")->execute([$pw_pending['hash'], $user_id]);
+            unset($_SESSION['aw_pw_change']); $pw_pending = null;
+            aw_after_password_reset($db, (int)$user_id, 'profile'); // other devices signed out, member told
+            $_SESSION['aw_sv'] = aw_session_version($db, (int)$user_id); // this browser stays signed in
+            $success = 'Your password is changed. You have been signed out on your other devices.';
+        }
+    }
+}
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['change_password'])) {
     $current = $_POST['current_password'];
     $new = $_POST['new_password'];
@@ -197,13 +224,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['change_password'])) {
         $error = 'New password must be at least 8 characters.';
     } elseif ($new !== $confirm) {
         $error = 'Passwords do not match.';
+    } elseif (!validate_csrf_token($_POST['csrf_token'] ?? '')) {
+        $error = 'This page expired. Please try again.';
     } elseif (!password_verify($current, $user['password'])) {
         $error = 'Current password is incorrect.';
     } else {
-        $hashed = password_hash($new, PASSWORD_DEFAULT);
-        $stmt = $db->prepare("UPDATE users SET password = ? WHERE id = ?");
-        $stmt->execute([$hashed, $user_id]);
-        $success = 'Password changed successfully!';
+        // not saved yet: the emailed code confirms it is really the member
+        $r = aw_code_send($db, (int)$user_id, 'password', $user['email'], $user['first_name'] ?? '');
+        if ($r['ok'] || !empty($r['wait'])) {
+            $_SESSION['aw_pw_change'] = $pw_pending = ['uid' => (int)$user_id, 'hash' => password_hash($new, PASSWORD_DEFAULT), 'at' => time()];
+            $success = $r['ok'] ? $r['message'] . ' Enter it below to finish changing your password.' : 'Enter the code we sent you a moment ago to finish changing your password.';
+        } else {
+            $error = $r['message'];
+        }
     }
 }
 
@@ -384,8 +417,24 @@ $pageTitle = 'My Profile';
             <!-- Change Password -->
             <div class="profile-card password-card">
                 <h4>Change Password</h4>
+                <?php if ($pw_pending): ?>
+                <form method="POST" class="password-form" autocomplete="off">
+                    <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars(generate_csrf_token()); ?>">
+                    <p class="field-hint">We emailed a 6-digit code to <?php echo htmlspecialchars(aw_code_mask($user['email'])); ?>. Your new password is saved only when you enter it.</p>
+                    <div class="form-group">
+                        <label for="password_code">Code from the email</label>
+                        <input type="text" id="password_code" name="password_code" inputmode="numeric" maxlength="7" autocomplete="one-time-code" required>
+                    </div>
+                    <button type="submit" name="confirm_password_code" value="1" class="btn btn-primary btn-block">Confirm the change</button>
+                    <div style="display:flex;gap:8px;justify-content:center;margin-top:10px;flex-wrap:wrap;">
+                        <button type="submit" name="resend_password_code" value="1" class="btn btn-sm btn-outline" formnovalidate>Send a new code</button>
+                        <button type="submit" name="cancel_password_change" value="1" class="btn btn-sm btn-outline" formnovalidate>Cancel</button>
+                    </div>
+                </form>
+                <?php else: ?>
                 <form method="POST" class="password-form" id="passwordForm">
                     <input type="hidden" name="change_password" value="1">
+                    <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars(generate_csrf_token()); ?>">
                     
                     <div class="form-group">
                         <label for="current_password">Current Password</label>
@@ -411,7 +460,9 @@ $pageTitle = 'My Profile';
                     </div>
                     
                     <button type="submit" class="btn btn-secondary btn-block">Change Password</button>
+                    <p class="field-hint" style="margin-top:8px;">For your safety we will email you a code to confirm the change.</p>
                 </form>
+                <?php endif; ?>
             </div>
         </div>
     </div>
@@ -749,14 +800,17 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     }
 
+    // while the emailed code is awaited these fields are not on the page
+    if (newPasswordInput && confirmInput) {
     newPasswordInput.addEventListener('input', function() {
         checkPasswordStrength(this.value);
         checkPasswordMatch();
     });
     confirmInput.addEventListener('input', checkPasswordMatch);
+    }
 
     const togglePassword = document.getElementById('togglePassword');
-    togglePassword.addEventListener('click', function() {
+    if (togglePassword) togglePassword.addEventListener('click', function() {
         const type = newPasswordInput.getAttribute('type') === 'password' ? 'text' : 'password';
         newPasswordInput.setAttribute('type', type);
         this.querySelector('i').classList.toggle('fa-eye');

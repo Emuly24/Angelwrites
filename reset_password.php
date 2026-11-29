@@ -66,23 +66,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['reset_password']) && 
     } elseif ($password !== $confirm) {
         $error = 'Passwords do not match.';
     } else {
-        $stmt = $db->prepare("SELECT id, reset_code, reset_code_expiry, COALESCE(reset_attempts, 0) AS tries FROM users WHERE email = ? COLLATE NOCASE");
+        // the emailed code (includes/email_codes.php): hashed, 15 minutes, 5 tries per code, used once
+        require_once __DIR__ . '/includes/email_codes.php';
+        $stmt = $db->prepare("SELECT id FROM users WHERE email = ? COLLATE NOCASE");
         $stmt->execute([$email]);
         $user = $stmt->fetch(PDO::FETCH_ASSOC);
         $fail = function () use (&$attempts, &$last_attempt, $attempts_file) { $attempts++; $last_attempt = time(); file_put_contents($attempts_file, $attempts . '|' . $last_attempt); };
-        // one message for "no such account" and "wrong code", so this page never tells who has an account
-        if (!$user || (string)$user['reset_code'] === '' || !hash_equals((string)$user['reset_code'], $code)) {
-            $error = 'That code is not right, or it has expired. Check the newest email, or request a new code.';
+        $aw_r = $user ? aw_code_check($db, (int)$user['id'], 'reset', $code) : ['ok' => false, 'message' => ''];
+        if (!$aw_r['ok']) {
+            // no such account reads exactly like a wrong code, so this page never tells who has an account
+            $error = 'That code is not right, or it has expired. Check the newest email, or request a new code (each code allows 5 tries).';
             $fail();
-            if ($user && (string)$user['reset_code'] !== '') {
-                // five wrong codes for an account and the code stops working, whatever network they come from
-                $db->prepare("UPDATE users SET reset_attempts = COALESCE(reset_attempts, 0) + 1, reset_code = CASE WHEN COALESCE(reset_attempts, 0) + 1 >= 5 THEN NULL ELSE reset_code END WHERE id = ?")->execute([(int)$user['id']]);
-            }
-        } elseif (strtotime((string)$user['reset_code_expiry']) < time()) {
-            $error = 'That code is not right, or it has expired. Check the newest email, or request a new code.';
         } else {
             $hashed = password_hash($password, PASSWORD_DEFAULT);
-            $db->prepare("UPDATE users SET password = ? WHERE id = ?")->execute([$hashed, $user['id']]);
+            // the code proved the email too
+            $db->prepare("UPDATE users SET password = ?, is_verified = 1 WHERE id = ?")->execute([$hashed, $user['id']]);
             aw_after_password_reset($db, (int)$user['id'], 'email code'); // signs out other devices, tells the member
             $success = 'Password reset successfully! You can now <a href="login.php">log in</a>.';
             if (file_exists($attempts_file)) unlink($attempts_file);

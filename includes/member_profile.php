@@ -2,7 +2,7 @@
 /**
  * Member details collected at sign-up and kept on the profile: country (which gives the phone's
  * country code), phone number, WhatsApp, age range, sex, town, how the team may contact them, and an
- * account-recovery question (for resetting a password without email, see recover.php).
+ * account-recovery question (to check it is really the member when they lose access to their email, see recover.php).
  *
  * Why: the team uses these to look after people (contacting someone who asked for help, inviting
  * volunteers, moderation, age-appropriate mentoring). Phone numbers and contact details are shown
@@ -144,7 +144,7 @@ function aw_profile_collect(array $post, $require = true, $with_recovery = false
     if ($with_recovery) {
         $q = (string)($post['recovery_question'] ?? '');
         $a = aw_recovery_norm($post['recovery_answer'] ?? '');
-        if ($err === '' && $require && ($q === '' || $a === '')) $err = 'Please choose a recovery question and answer it. It lets you reset your password without email.';
+        if ($err === '' && $require && ($q === '' || $a === '')) $err = 'Please choose a recovery question and answer it. It lets the team check it is really you if you ever lose access to your email.';
         elseif ($err === '' && $q !== '' && !isset(AW_RECOVERY_QUESTIONS[$q])) $err = 'Please choose a recovery question from the list.';
         elseif ($err === '' && $q !== '' && mb_strlen($a) < 3) $err = 'Please give a recovery answer of at least 3 letters or numbers.';
         if ($q !== '' && $a !== '') { $data['recovery_question'] = $q; $data['recovery_answer'] = password_hash($a, PASSWORD_DEFAULT); }
@@ -268,6 +268,8 @@ HTML;
  */
 function aw_after_password_reset(PDO $db, $uid, $how) {
     try { $db->prepare("DELETE FROM remember_tokens WHERE user_id = ?")->execute([(int)$uid]); } catch (Throwable $e) { /* optional table */ }
+    // every other signed-in browser is signed out on its next page (includes/auth.php)
+    try { $db->prepare("UPDATE users SET session_version = COALESCE(session_version, 0) + 1 WHERE id = ?")->execute([(int)$uid]); } catch (Throwable $e) { /* column added by aw_session_version */ }
     try { $db->prepare("UPDATE users SET reset_code = NULL, reset_code_expiry = NULL, reset_attempts = 0, recovery_attempts = 0, recovery_locked_until = NULL WHERE id = ?")->execute([(int)$uid]); }
     catch (Throwable $e) { error_log('after reset: ' . $e->getMessage()); }
     if (function_exists('aw_audit')) aw_audit('password_reset', 'user', (int)$uid, (string)$how);
@@ -276,7 +278,7 @@ function aw_after_password_reset(PDO $db, $uid, $how) {
         if ($u && function_exists('awNotify')) awNotify($db, (int)$uid, 'password_changed', 'Your password was changed', 'If this was not you, contact the AngelWrites team straight away.', SITE_URL . '/contact.php', ['email' => false, 'self_ok' => true, 'actor' => 0]);
         if ($u && !empty($u['email']) && function_exists('sendEmail')) {
             sendEmail($u['email'], 'Your AngelWrites password was changed',
-                'Hello ' . htmlspecialchars((string)$u['first_name']) . ',<br><br>The password for your AngelWrites account was just changed ' . ($how === 'recovery' ? 'using your recovery question and phone number' : 'with a reset code') . ' on ' . date('j F Y \a\t H:i') . ' (server time). You have been signed out on other devices.<br><br>If this was you, there is nothing more to do. If it was not, please <a href="' . SITE_URL . '/contact.php">contact us</a> straight away.');
+                'Hello ' . htmlspecialchars((string)$u['first_name']) . ',<br><br>The password for your AngelWrites account was just changed ' . ($how === 'profile' ? 'from your profile, confirmed with an emailed code' : 'with a reset code') . ' on ' . date('j F Y \a\t H:i') . ' (server time). You have been signed out on other devices.<br><br>If this was you, there is nothing more to do. If it was not, please <a href="' . SITE_URL . '/contact.php">contact us</a> straight away.');
         }
     } catch (Throwable $e) { error_log('after reset notice: ' . $e->getMessage()); }
 }

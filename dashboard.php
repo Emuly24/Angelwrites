@@ -154,7 +154,7 @@ require_once 'includes/header.php';
         <span class="dsh-invite-ico" aria-hidden="true"><i class="fas fa-id-card"></i></span>
         <div>
             <h2 id="dDetails">Please complete your details</h2>
-            <p>Missing: <?php echo htmlspecialchars(implode(', ', $aw_miss)); ?>. They help the team look after you and let you reset your password even without email. Only the team sees them.</p>
+            <p>Missing: <?php echo htmlspecialchars(implode(', ', $aw_miss)); ?>. They help the team look after you, and let the team check it is really you if you ever lose access to your email. Only the team sees them.</p>
         </div>
         <?php if ($aw_other): ?><a class="dsh-pill dsh-pill-solid" href="<?php echo SITE_URL; ?>/profile.php">Add my details</a><?php endif; ?>
         <?php if ($aw_need_rq): ?><a class="dsh-pill<?php echo $aw_other ? '' : ' dsh-pill-solid'; ?>" href="<?php echo SITE_URL; ?>/account_security.php#recovery">Set a recovery question</a><?php endif; ?>
