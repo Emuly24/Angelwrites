@@ -130,6 +130,7 @@ function aw_finish_login(PDO $db, array $user, $remember) {
     $_SESSION['username'] = $user['username'];
     $_SESSION['name'] = awDisplayName($user);
     $_SESSION['role'] = $user['role'];
+    if (function_exists('aw_session_version')) $_SESSION['aw_sv'] = aw_session_version($db, (int)$user['id']);
     unset($_SESSION['pending_2fa']);
     if ($remember) {
         try {
@@ -137,7 +138,8 @@ function aw_finish_login(PDO $db, array $user, $remember) {
                        expires_at DATETIME NOT NULL, created_at DATETIME DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE)");
             $token = bin2hex(random_bytes(32));
             $expires = time() + 30 * 24 * 60 * 60;
-            $db->prepare("INSERT INTO remember_tokens (user_id, token, expires_at) VALUES (?, ?, ?)")->execute([$user['id'], $token, date('Y-m-d H:i:s', $expires)]);
+            // only the hash is stored: the cookie holds the token itself
+            $db->prepare("INSERT INTO remember_tokens (user_id, token, expires_at) VALUES (?, ?, ?)")->execute([$user['id'], hash('sha256', $token), date('Y-m-d H:i:s', $expires)]);
             setcookie('remember_token', $token, ['expires' => $expires, 'path' => '/', 'secure' => true, 'httponly' => true, 'samesite' => 'Lax']);
         } catch (Throwable $e) { error_log('remember me: ' . $e->getMessage()); }
     }

@@ -15,7 +15,7 @@ const AW_TOUR_MEMBER = [
     ['page' => 'dashboard.php', 'sel' => ['#dshTitle', 'h1'], 'title' => 'Welcome to AngelWrites',
      'body' => "This short tour shows what you can do here. It takes about five minutes. You can close it at any time with the × and pick it up later, or turn it off for good.\n\nThis is your dashboard: your own home on AngelWrites. It shows what you were reading, new messages and what is happening in the community."],
     ['page' => 'dashboard.php', 'sel' => ['.dsh-details', '.dsh-invite'], 'title' => 'Your details',
-     'body' => "If you see “Please complete your details”, add them when you can. Your phone number and recovery question let you reset your password even without email, and help the team look after you. Only the team sees them."],
+     'body' => "If you see “Please complete your details”, add them when you can. Your phone number and recovery question let the team check it is really you if you ever lose access to your email, and help them look after you. Only the team sees them."],
     ['page' => 'dashboard.php', 'sel' => ['.dsh-kpis', '.dsh-hero-actions'], 'title' => 'At a glance',
      'body' => "These cards count what is yours: books you are reading, saved items, messages and more. Tap any card to open it."],
     ['page' => 'books.php', 'sel' => ['h1'], 'title' => 'Books',
@@ -53,7 +53,7 @@ const AW_TOUR_MEMBER = [
     ['page' => 'profile.php', 'sel' => ['h1'], 'title' => 'Your profile',
      'body' => "Change your name, photo, bio and details here, and your password."],
     ['page' => 'account_security.php', 'sel' => ['#recovery', 'h1'], 'title' => 'Account security',
-     'body' => "Set your recovery question here. With it and your phone number you can reset your password on the “No access to your email?” page."],
+     'body' => "Set your recovery question here. Passwords are reset with a code sent to your email; if you ever lose access to your email, your question and phone number let the team check it is you and move your account to a new address."],
     ['page' => 'dashboard.php', 'sel' => ['#themeToggle', '.awh-me'], 'title' => 'That is the tour',
      'body' => "Use the moon button for dark or light mode, and the language link at the bottom of each page for Chichewa.\n\nYou can take this tour again at any time: open your name at the top, then “Guided tours”. Welcome to the family!"],
 ];

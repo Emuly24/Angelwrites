@@ -58,6 +58,10 @@ function aw_social_signin(PDO $db, $user_id, $back) {
     $st->execute([(int)$user_id]);
     $u = $st->fetch(PDO::FETCH_ASSOC);
     if (!$u) aw_social_fail('That account no longer exists. Please sign up again.');
+    // the provider confirmed this same email address: the account's email counts as confirmed
+    if (!empty($GLOBALS['verified']) && strcasecmp((string)$GLOBALS['email'], (string)$u['email']) === 0) {
+        try { $db->prepare("UPDATE users SET is_verified = 1 WHERE id = ? AND COALESCE(is_verified, 0) = 0")->execute([(int)$u['id']]); } catch (Throwable $e) { error_log('social verify: ' . $e->getMessage()); }
+    }
     if (function_exists('aw_is_staff_role') && aw_is_staff_role($u['role'], (int)$u['id']) && function_exists('aw_2fa_enabled') && aw_2fa_enabled($db, (int)$u['id'])) {
         session_regenerate_id(true);
         $_SESSION['pending_2fa'] = ['uid' => (int)$u['id'], 'remember' => false, 'redirect' => $back, 'at' => time(), 'tries' => 0];

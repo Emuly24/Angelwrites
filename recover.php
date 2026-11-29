@@ -1,10 +1,14 @@
 <?php
 /**
- * recover.php: reset a password without email, using details given at sign-up.
+ * recover.php: help for a member who can no longer open their email. A password is only ever reset
+ * with an emailed code (forgot_password.php); this page never changes a password. Instead:
  *
  *   Step 1  username or email + country + phone number + the human check.
  *   Step 2  (only when those match an account that has a recovery question) the member's question,
- *           their answer and a new password.
+ *           their answer and an email address they can use now.
+ *   Then    a recovery request reaches the Team inbox, marked "details checked". The team contacts the
+ *           member on the phone number on file and moves the account to the new email (Members);
+ *           the member then resets their password with the emailed code.
  *
  * Safeguards: one vague message whenever details do not match (this page never says who has an
  * account); 5 tries an hour per connection; 3 wrong answers lock recovery for that account for 24
@@ -27,7 +31,7 @@ aw_profile_columns($db);
 $error = ''; $done = false;
 $state = $_SESSION['aw_recover'] ?? null;
 if ($state && time() - (int)$state['at'] > 600) { unset($_SESSION['aw_recover']); $state = null; if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['answer'])) $error = 'That took more than 10 minutes, so please start again.'; }
-$nomatch = 'Those details do not match an account that can be recovered this way. Check them and try again, or use the emailed code. If you still cannot get in, contact the team.';
+$nomatch = 'Those details do not match an account that can be helped this way. Check them and try again, or use the emailed code. If you still cannot get in, contact the team.';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['find'])) {
     unset($_SESSION['aw_recover']); $state = null;
@@ -60,16 +64,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['find'])) {
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['answer']) && $state) {
-    $pw = (string)($_POST['password'] ?? ''); $pw2 = (string)($_POST['confirm_password'] ?? '');
-    if (strlen($pw) < 8) $error = 'Please choose a password of at least 8 characters.';
-    elseif ($pw !== $pw2) $error = 'The two passwords do not match.';
+    $newmail = strtolower(trim((string)($_POST['new_email'] ?? '')));
+    if (!filter_var($newmail, FILTER_VALIDATE_EMAIL)) $error = 'Please give an email address you can open now, so the team can move your account to it.';
     else {
-        $st = $db->prepare("SELECT recovery_answer, COALESCE(recovery_attempts, 0) AS tries, email, first_name FROM users WHERE id = ?");
+        $st = $db->prepare("SELECT recovery_answer, COALESCE(recovery_attempts, 0) AS tries, email, first_name, last_name, username, contact_number, whatsapp_number FROM users WHERE id = ?");
         $st->execute([$state['uid']]);
         $u = $st->fetch(PDO::FETCH_ASSOC);
         if ($u && password_verify(aw_recovery_norm($_POST['answer']), (string)$u['recovery_answer'])) {
-            $db->prepare("UPDATE users SET password = ? WHERE id = ?")->execute([password_hash($pw, PASSWORD_DEFAULT), $state['uid']]);
-            aw_after_password_reset($db, $state['uid'], 'recovery');
+            // no password changes here: the team checks by phone and moves the account to the new email
+            $db->prepare("UPDATE users SET recovery_attempts = 0 WHERE id = ?")->execute([$state['uid']]);
+            $msg = "ACCOUNT RECOVERY REQUEST (details checked: username or email, phone number and recovery answer all matched).\n\n"
+                 . 'Member: ' . trim($u['first_name'] . ' ' . $u['last_name']) . ' (@' . $u['username'] . ")\n"
+                 . 'Email on the account: ' . $u['email'] . "\nEmail they can use now: " . $newmail . "\n"
+                 . 'Phone: ' . $u['contact_number'] . ($u['whatsapp_number'] ? ' · WhatsApp: ' . $u['whatsapp_number'] : '') . "\n\n"
+                 . "Please call or WhatsApp the member on the number above to confirm it is really them before changing anything. Then, in Members, change the account's email to the new one; they can then reset their password with the emailed code.";
+            try {
+                $db->prepare("INSERT INTO contact_messages (name, email, subject, message, is_read, created_at, user_id) VALUES (?, ?, ?, ?, 0, CURRENT_TIMESTAMP, ?)")
+                   ->execute([trim($u['first_name'] . ' ' . $u['last_name']), $newmail, 'Account recovery request', $msg, $state['uid']]);
+                foreach ($db->query("SELECT id FROM users WHERE role IN ('admin', 'moderator')")->fetchAll(PDO::FETCH_COLUMN) as $sid) {
+                    awNotify($db, (int)$sid, 'recovery_request', 'Account recovery request', 'A member who cannot open their email asks for help. Check it is them by phone first.', SITE_URL . '/admin/inbox.php', ['email' => false, 'actor' => 0]);
+                }
+            } catch (Throwable $e) { error_log('recover request: ' . $e->getMessage()); }
+            if (function_exists('aw_audit')) aw_audit('recovery_request', 'user', (int)$state['uid'], '');
+            // the old address hears about it too, in case this was not them
+            if (!empty($u['email'])) sendEmail($u['email'], 'Someone asked for help getting into your AngelWrites account',
+                'Hello ' . htmlspecialchars((string)$u['first_name']) . ',<br><br>Someone who knew your phone number and recovery answer asked the AngelWrites team to move your account to a new email address. Nothing has changed yet: the team will phone you first.<br><br>If this was not you, please <a href="' . SITE_URL . '/contact.php">tell us</a> straight away, and change your recovery question in Account security.');
             unset($_SESSION['aw_recover']); $state = null; $done = true;
         } else {
             $tries = (int)($u['tries'] ?? 0) + 1;
@@ -88,7 +107,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['answer']) && $state) 
     }
 }
 
-$pageTitle = 'Reset your password without email';
+$pageTitle = 'Cannot open your email?';
 $aw_noindex = true;
 require_once 'includes/header.php';
 ?>
@@ -97,21 +116,20 @@ require_once 'includes/header.php';
         <div class="auth-wrapper">
             <div class="auth-card" style="max-width:520px;">
                 <div class="auth-header">
-                    <h1>Reset without email</h1>
-                    <p><?php echo $state ? 'One more step: answer your recovery question and choose a new password.' : 'Use the phone number and recovery question you gave when you joined.'; ?></p>
+                    <h1>Cannot open your email?</h1>
+                    <p><?php echo $state ? 'One more step: answer your recovery question and tell us an email address you can use now.' : 'For your safety, passwords are only reset with a code sent by email. If you cannot open that email any more, the team can move your account to a new address. First, check it is you:'; ?></p>
                 </div>
                 <?php if ($error): ?><div class="alert alert-error" role="alert"><?php echo htmlspecialchars($error); ?></div><?php endif; ?>
 
                 <?php if ($done): ?>
-                    <div class="alert alert-success" role="status">Your password is changed and you have been signed out everywhere else. We have let you know by email too.</div>
-                    <p style="text-align:center"><a class="btn btn-primary" href="<?php echo SITE_URL; ?>/login.php">Log in</a></p>
+                    <div class="alert alert-success" role="status">Thank you. The team has your request and will phone or WhatsApp you on the number you gave us, to make sure it is really you. They will then move your account to your new email, and you can reset your password with the emailed code.</div>
+                    <p style="text-align:center"><a class="btn btn-primary" href="<?php echo SITE_URL; ?>/index.php">Back to the home page</a></p>
                 <?php elseif ($state): ?>
                     <form method="POST" class="auth-form" autocomplete="off">
                         <div class="form-group"><label for="answer"><?php echo htmlspecialchars(AW_RECOVERY_QUESTIONS[$state['q']]); ?></label>
                             <input type="text" id="answer" name="answer" required maxlength="100" autofocus><small class="field-hint">Capitals and spaces do not matter.</small></div>
-                        <div class="form-group"><label for="password">New password</label><input type="password" id="password" name="password" minlength="8" required autocomplete="new-password"></div>
-                        <div class="form-group"><label for="confirm_password">New password again</label><input type="password" id="confirm_password" name="confirm_password" minlength="8" required autocomplete="new-password"></div>
-                        <button type="submit" class="btn btn-primary btn-block"><i class="fas fa-key" aria-hidden="true"></i> Reset my password</button>
+                        <div class="form-group"><label for="new_email">An email address you can open now</label><input type="email" id="new_email" name="new_email" required maxlength="190" autocomplete="email"><small class="field-hint">The team will move your account to this address after checking with you by phone.</small></div>
+                        <button type="submit" class="btn btn-primary btn-block"><i class="fas fa-paper-plane" aria-hidden="true"></i> Ask the team for help</button>
                     </form>
                 <?php else: ?>
                     <form method="POST" class="auth-form" autocomplete="off">
@@ -127,7 +145,7 @@ require_once 'includes/header.php';
                     </form>
                     <div class="pf-block" hidden></div><?php echo aw_profile_assets(); ?>
                     <script>(function(){var s=document.getElementById('rc_country'),c=document.querySelector('[data-pf-code]');function u(){var o=s.options[s.selectedIndex];c.textContent=(o&&o.getAttribute('data-code'))||'+';}s.addEventListener('change',u);u();})();</script>
-                    <p class="field-hint" style="margin-top:14px">Team accounts reset with the emailed code only. Never set a recovery question? Use <a href="<?php echo SITE_URL; ?>/forgot_password.php">the emailed code</a>, or <a href="<?php echo SITE_URL; ?>/contact.php">contact the team</a>.</p>
+                    <p class="field-hint" style="margin-top:14px">Can you still open your email? Use <a href="<?php echo SITE_URL; ?>/forgot_password.php">the emailed code</a> instead: it is quicker. Never set a recovery question? <a href="<?php echo SITE_URL; ?>/contact.php">Contact the team</a>.</p>
                 <?php endif; ?>
                 <div class="auth-footer"><p><a href="<?php echo SITE_URL; ?>/login.php">Back to Login</a></p></div>
             </div>
