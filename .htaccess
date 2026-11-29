@@ -3,7 +3,22 @@
     Order allow,deny
     Deny from all
 </FilesMatch>
+# code libraries, settings files, logs, databases and backups are never served
+# (includes/ holds the site's PHP functions; only the Bible lookup in it is called from the browser)
 RewriteEngine On
+RewriteRule ^(vendor|db|storage|tools|docs|tmp|backups?|\.git|\.github)(/|$) - [F,L]
+RewriteRule ^includes/(?!bible_lookup\.php$) - [F,L]
+# nothing uploaded by members can ever run as a program
+RewriteRule ^assets/uploads/.*\.(?i:php\d?|phtml|phar|pht|pl|py|cgi|shtml|htaccess)$ - [F,L]
+<FilesMatch "(?i)(\.(sqlite3?|db|db-wal|db-shm|sql|log|bak|old|orig|swp|key|pem|ini|sh|toml|lock|dist)|^composer\.json|^package(-lock)?\.json|^CLAUDE\.md|^README\.md)$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
 RewriteCond %{HTTPS} off
 RewriteRule ^(.*)$ https://%{HTTP_HOST}/$1 [R=301,L]
 RewriteEngine On

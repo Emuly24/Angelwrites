@@ -69,8 +69,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['login_submit']) && !$
     $password = $_POST['password'];
     $remember_me = isset($_POST['remember_me']) ? true : false;
 
+    // per account as well as per connection: 10 wrong passwords in 15 minutes pause that account's sign-in
+    $aw_acct_key = 'login_acct_' . md5(strtolower($login));
     if (empty($login) || empty($password)) {
         $error = 'Please fill in all fields.';
+    } elseif (aw_rate_count($aw_acct_key, 900) >= 10) {
+        $error = 'Too many wrong passwords for this account. Please wait 15 minutes, or reset your password with an emailed code.';
     } else {
         $stmt = $db->prepare("SELECT id, username, email, password, role, is_verified, name, first_name, last_name FROM users WHERE username = ? OR email = ? COLLATE NOCASE");
         $stmt->execute([$login, $login]);
@@ -82,10 +86,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['login_submit']) && !$
             // AV1: accounts with the admin role do not need to verify their email. The exemption
             // follows the role stored in the database, never the username, and registration only
             // ever creates 'reader' accounts, so nobody can sign up into it.
-            // Email codes are retired: new members pass a human check when they join instead
-            // (includes/human_check.php), so an unconfirmed email no longer blocks signing in.
-            if ((int)$user['is_verified'] === 0) {
-                try { $db->prepare("UPDATE users SET is_verified = 1 WHERE id = ?")->execute([(int)$user['id']]); } catch (Throwable $e) {}
+            // An email that was never confirmed must be confirmed with an emailed code before the account
+            // can be used (verify.php signs the member in afterwards). Admin accounts are exempt (AV1).
+            if ((int)$user['is_verified'] === 0 && $user['role'] !== 'admin') {
+                if (file_exists($attempts_file)) unlink($attempts_file);
+                require_once __DIR__ . '/includes/email_codes.php';
+                session_regenerate_id(true);
+                $_SESSION['aw_verify'] = ['uid' => (int)$user['id'], 'at' => time(), 'new' => false, 'remember' => (bool)$remember_me, 'back' => $redirect_target];
+                $aw_c = aw_code_send($db, (int)$user['id'], 'verify', $user['email'], $user['first_name'] ?? '');
+                $_SESSION['aw_verify_notice'] = !empty($aw_c['wait']) ? 'Your email is not confirmed yet. Enter the code we sent you a moment ago.' : $aw_c['message'];
+                header('Location: ' . SITE_URL . '/verify.php');
+                exit;
             }
             // a provider account waiting to be linked (social_login.php): same email, proven by the password
             $aw_pl = $_SESSION['aw_social_pending_link'] ?? null;
@@ -125,6 +136,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['login_submit']) && !$
             }
         } else {
             // Failed login
+            aw_rate_ok($aw_acct_key, 1000, 900); // counted against the account too
             $attempts++;
             $last_attempt = time();
             file_put_contents($attempts_file, $attempts . '|' . $last_attempt);

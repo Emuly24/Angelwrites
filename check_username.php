@@ -6,6 +6,8 @@ require_once __DIR__ . '/includes/config.php';
 require_once __DIR__ . '/includes/db.php';
 require_once __DIR__ . '/includes/auth.php';
 header('Content-Type: application/json; charset=utf-8');
+// a limit, so this cannot be used to test long lists of addresses for accounts
+if (!aw_rate_ok('check_username_' . ($_SERVER['REMOTE_ADDR'] ?? ''), 40, 600)) { http_response_code(429); echo json_encode(['available' => true, 'reason' => 'limit']); exit; }
 
 $username = trim((string)($_GET['username'] ?? ''));
 if (!preg_match('/^[a-zA-Z0-9_]{3,20}$/', $username)) {

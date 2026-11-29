@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/load_env.php';
+require_once __DIR__ . '/security.php'; // secure session cookie, security headers, forms from other sites refused
 // Site Configuration
 define('SITE_NAME', aw_env('SITE_NAME'));
 define('UPLOAD_PATH', aw_env('UPLOAD_PATH'));
