@@ -3,7 +3,7 @@ require_once 'includes/config.php';
 require_once 'includes/db.php';
 require_once 'includes/auth.php';
 require_once 'includes/mail_helper.php';
-require_once 'includes/human_check.php'; // a built-in human check instead of an email code
+require_once 'includes/human_check.php'; // a built-in human check, then the emailed code (verify.php)
 require_once 'includes/social_auth.php';
 require_once 'includes/twofactor.php';    // aw_finish_login()
 require_once 'includes/member_profile.php'; // country, phone, age range, sex, recovery question
@@ -108,9 +108,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$error) {
             if ($stmt->fetch()) {
                 $error = 'This username is already taken. Please choose another.';
             } else {
-                // Create new user (is_verified = 1: there is no email code step any more)
+                // Create the account. Joining with Google or Facebook: that provider has already confirmed
+                // the email. Joining with email and password: the account waits until the emailed code is entered.
                 $hashed_password = password_hash($social ? bin2hex(random_bytes(24)) : $password, PASSWORD_DEFAULT);
-                $stmt = $db->prepare("INSERT INTO users (first_name, last_name, username, email, password, gender, country, contact_number, date_of_birth, referral_source, role, is_verified, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reader', 1, CURRENT_TIMESTAMP)");
+                $stmt = $db->prepare("INSERT INTO users (first_name, last_name, username, email, password, gender, country, contact_number, date_of_birth, referral_source, role, is_verified, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reader', " . ($social ? 1 : 0) . ", CURRENT_TIMESTAMP)");
                 if ($stmt->execute([$first_name, $last_name, $username, $email, $hashed_password, $gender, $country, $contact, $dob, $referral_source])) {
                     $user_id = (int)$db->lastInsertId();
                     aw_hc_limit('register', 5, 3600, true);
@@ -130,7 +131,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$error) {
                         . "\n\nMembers: " . SITE_URL . "/admin/manage_users.php";
                     @sendEmail(aw_admin_email(), 'New member: ' . $first_name . ' ' . $last_name, $admin_body, 'angelwrites@zohomail.com', 'AngelWrites');
 
-                    // signed in straight away, with a welcome on the dashboard
+                    // email and password: confirm the email with a code first (verify.php signs them in)
+                    if (!$social) {
+                        require_once __DIR__ . '/includes/email_codes.php';
+                        $_SESSION['aw_verify'] = ['uid' => $user_id, 'at' => time(), 'new' => true, 'back' => ''];
+                        $aw_c = aw_code_send($db, $user_id, 'verify', $email, $first_name);
+                        $_SESSION['aw_verify_notice'] = $aw_c['message'];
+                        header('Location: ' . SITE_URL . '/verify.php');
+                        exit;
+                    }
+                    // with Google or Facebook: signed in straight away, with a welcome on the dashboard
                     aw_finish_login($db, ['id' => $user_id, 'username' => $username, 'role' => 'reader', 'first_name' => $first_name, 'last_name' => $last_name, 'name' => null], false);
                     $_SESSION['notification'] = 'Welcome to AngelWrites, ' . htmlspecialchars($first_name) . '! Your account is ready.';
                     // the welcome tour starts on the dashboard (it can be closed or turned off at any time)
